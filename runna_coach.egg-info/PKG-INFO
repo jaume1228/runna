@@ -1,0 +1,9 @@
+Metadata-Version: 2.4
+Name: runna-coach
+Version: 0.1.0
+Summary: Local-first foundation for a personalised marathon training assistant
+Requires-Python: >=3.10
+Requires-Dist: fitparse<2,>=1.2
+Requires-Dist: streamlit<2,>=1.35
+Provides-Extra: garmin
+Requires-Dist: garmin-connect-personal-api-python<2,>=1.1; python_version >= "3.12" and extra == "garmin"

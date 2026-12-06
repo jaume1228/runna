@@ -1,0 +1,7 @@
+fitparse<2,>=1.2
+streamlit<2,>=1.35
+
+[garmin]
+
+[garmin:python_version >= "3.12"]
+garmin-connect-personal-api-python<2,>=1.1

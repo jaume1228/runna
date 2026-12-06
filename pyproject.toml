@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "runna-coach"
+version = "0.1.0"
+description = "Local-first foundation for a personalised marathon training assistant"
+requires-python = ">=3.10"
+dependencies = [
+    "fitparse>=1.2,<2",
+    "streamlit>=1.35,<2",
+]
+
+[project.optional-dependencies]
+garmin = [
+    "garmin-connect-personal-api-python>=1.1,<2; python_version >= '3.12'",
+]
+
+[project.scripts]
+marathon-coach = "marathon_coach.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["marathon_coach*"]
