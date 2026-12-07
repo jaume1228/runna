@@ -23,7 +23,7 @@ from .adaptive import (
     assess_completion,
     build_recommendations,
 )
-from .performance import MarathonAssessment, build_marathon_assessment
+from .performance import MarathonAssessment, build_marathon_assessment, calculate_riegel_time
 from .recovery import MUSCLE_GROUPS, RecoveryReport, build_recovery_report
 from .training import (
     PlanGenerationResult,
@@ -323,6 +323,7 @@ class ActivityStore:
                     intensity_target TEXT NOT NULL,
                     pace_target TEXT,
                     description TEXT NOT NULL,
+                    steps_json TEXT,
                     status TEXT NOT NULL CHECK (
                         status IN ('planned', 'completed', 'modified', 'skipped')
                     ),
@@ -379,6 +380,9 @@ class ActivityStore:
                     ON recommendations(workout_id) WHERE status = 'pending';
                 """
             )
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(planned_workouts)")}
+            if "steps_json" not in columns:
+                connection.execute("ALTER TABLE planned_workouts ADD COLUMN steps_json TEXT")
 
     def set_heart_rate_profile(self, max_hr: float, resting_hr: float) -> None:
         validate_heart_rate_profile(resting_hr, max_hr)
@@ -964,6 +968,12 @@ class ActivityStore:
                 FROM marathon_goal WHERE goal_id = 1
                 """
             ).fetchone()
+            latest_result = connection.execute(
+                """
+                SELECT distance_m, duration_seconds FROM race_results
+                ORDER BY result_date DESC, created_at DESC LIMIT 1
+                """
+            ).fetchone()
         if goal is None:
             raise ValueError("Set a marathon goal before generating a training plan")
 
@@ -1000,6 +1010,13 @@ class ActivityStore:
                 )
             baseline_source = "history"
 
+        fitness_10k_pace = (
+            None
+            if latest_result is None
+            else calculate_riegel_time(
+                latest_result["duration_seconds"], latest_result["distance_m"], 10_000
+            ) / 10
+        )
         draft = build_training_plan(
             race_name=goal["race_name"],
             race_date=date.fromisoformat(goal["race_date"]),
@@ -1009,6 +1026,7 @@ class ActivityStore:
             baseline_longest_run_km=baseline_longest,
             baseline_source=baseline_source,
             preferences=preferences,
+            fitness_10k_pace_seconds=fitness_10k_pace,
         )
         plan_id = str(uuid4())
         preferences_json = json.dumps(
@@ -1050,8 +1068,8 @@ class ActivityStore:
                 INSERT INTO planned_workouts (
                     workout_id, plan_id, scheduled_date, phase, sport_type,
                     workout_type, duration_target_min, distance_target_km,
-                    intensity_target, pace_target, description, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned')
+                    intensity_target, pace_target, description, steps_json, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned')
                 """,
                 [
                     (
@@ -1066,6 +1084,7 @@ class ActivityStore:
                         workout.intensity_target,
                         workout.pace_target,
                         workout.description,
+                        json.dumps(workout.steps) if workout.steps else None,
                     )
                     for workout in draft.workouts
                 ],
@@ -1090,7 +1109,7 @@ class ActivityStore:
                 """
                 SELECT workout_id, scheduled_date, phase, sport_type, workout_type,
                     duration_target_min, distance_target_km, intensity_target,
-                    pace_target, description, status
+                    pace_target, description, status, steps_json
                 FROM planned_workouts
                 WHERE plan_id = ?
                 ORDER BY scheduled_date, sport_type, workout_type
@@ -1119,6 +1138,7 @@ class ActivityStore:
                     pace_target=row["pace_target"],
                     description=row["description"],
                     status=row["status"],
+                    steps=tuple(json.loads(row["steps_json"] or "[]")),
                 )
                 for row in workouts
             ),
@@ -1479,7 +1499,7 @@ class ActivityStore:
                             sport_type = 'rest', workout_type = 'rest',
                             duration_target_min = NULL, distance_target_km = NULL,
                             intensity_target = 'rest', pace_target = NULL,
-                            description = ?, status = 'skipped'
+                            description = ?, status = 'skipped', steps_json = NULL
                         WHERE workout_id = ?
                         """,
                         (
@@ -1494,7 +1514,7 @@ class ActivityStore:
                             sport_type = ?, workout_type = ?,
                             duration_target_min = ?, distance_target_km = ?,
                             intensity_target = ?, pace_target = ?,
-                            description = ?, status = 'modified'
+                            description = ?, status = 'modified', steps_json = NULL
                         WHERE workout_id = ?
                         """,
                         (

@@ -13,6 +13,7 @@ from .performance import MarathonAssessment
 from .recovery import MUSCLE_GROUPS, RecoveryMetric, RecoveryReport
 from .storage import ActivityStore
 from .training import StoredTrainingPlan, TrainingPreferences
+from .workouts import format_steps
 
 
 def _datetime(value: str) -> datetime:
@@ -250,9 +251,8 @@ def _print_training_plan(plan: StoredTrainingPlan) -> None:
             f"{workout.status:<10} pace {pace}"
         )
         print(f"    {workout.description}")
-
-
-def _print_adaptive_evaluation(result: AdaptiveEvaluation) -> None:
+        for line in format_steps(list(workout.steps)):
+            print(f"      {line}")(result: AdaptiveEvaluation) -> None:
     print(f"Adaptive review for plan {result.plan_id} on {result.assessment_date.isoformat()}")
     print(f"New activity matches: {result.matched_activity_count}")
     for match in result.matched_workouts:

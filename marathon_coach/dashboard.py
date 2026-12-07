@@ -16,6 +16,7 @@ from marathon_coach.storage import (
     TrainingPlanOption,
 )
 from marathon_coach.training import StoredTrainingPlan, TrainingPreferences
+from marathon_coach.workouts import format_steps
 
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 _DAY_INDEX = {day: index for index, day in enumerate(_WEEKDAYS)}
@@ -104,6 +105,7 @@ def _workout_rows(plan: StoredTrainingPlan) -> list[dict[str, object]]:
             "Pace": workout.pace_target,
             "Status": workout.status,
             "Description": workout.description,
+            "Session": " · ".join(line.strip() for line in format_steps(list(workout.steps))),
         }
         for workout in plan.workouts
     ]

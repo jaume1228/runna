@@ -3,8 +3,12 @@ from datetime import date, timedelta
 from math import isfinite
 from typing import Sequence
 
+from .workouts import build_run_steps, main_pace, training_paces
+
 MARATHON_DISTANCE_KM = 42.195
 MAX_LONG_RUN_KM = 32.0
+LONG_RUN_BUILD_KM = 1.5
+MAX_LONG_RUN_WEEKLY_FRACTION = 0.55
 MAX_WEEKLY_BUILD_FRACTION = 0.05
 RECOVERY_WEEK_FACTOR = 0.85
 TAPER_FACTORS = (0.65, 0.45)
@@ -35,6 +39,7 @@ class PlannedWorkout:
     description: str
     workout_id: str | None = None
     status: str = "planned"
+    steps: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -227,7 +232,9 @@ def _quality_workout(phase: str, week_index: int, taper_index: int) -> str:
         return "progression"
     if phase == "development":
         return "tempo" if week_index % 2 == 0 else "intervals"
-    if phase in {"marathon_specific", "peak"}:
+    if phase == "marathon_specific":
+        return "tempo" if week_index % 2 == 0 else "marathon_pace"
+    if phase == "peak":
         return "marathon_pace"
     if taper_index == 0:
         return "marathon_pace"
@@ -243,6 +250,7 @@ def build_training_plan(
     baseline_longest_run_km: float,
     baseline_source: str,
     preferences: TrainingPreferences,
+    fitness_10k_pace_seconds: float | None = None,
 ) -> TrainingPlanDraft:
     validate_training_preferences(preferences)
     if not isinstance(race_date, date):
@@ -275,48 +283,41 @@ def build_training_plan(
     ]
     weekly_targets: list[float] = []
     long_run_targets: list[float] = []
+    cutback_weeks: list[bool] = []
     taper_index = 0
-    peak_weekly_target = baseline_weekly_km
+    # Cutback weeks reduce the volume but do not feed back into the build progression.
+    build_weekly = baseline_weekly_km
+    build_long_run = baseline_longest_run_km
     peak_long_run_target = baseline_longest_run_km
-    previous_weekly_target = baseline_weekly_km
-    previous_long_run_target = baseline_longest_run_km
 
     for week_index, phase in enumerate(phases):
+        cutback = phase != "taper" and (week_index + 1) % 4 == 0
         if phase == "taper":
-            taper_factor = TAPER_FACTORS[min(taper_index, len(TAPER_FACTORS) - 1)]
-            long_run_factor = LONG_RUN_TAPER_FACTORS[
+            weekly_target = build_weekly * TAPER_FACTORS[min(taper_index, len(TAPER_FACTORS) - 1)]
+            long_run_target = peak_long_run_target * LONG_RUN_TAPER_FACTORS[
                 min(taper_index, len(LONG_RUN_TAPER_FACTORS) - 1)
             ]
-            weekly_target = peak_weekly_target * taper_factor
-            long_run_target = peak_long_run_target * long_run_factor
             taper_index += 1
+        elif cutback:
+            weekly_target = build_weekly * RECOVERY_WEEK_FACTOR
+            long_run_target = peak_long_run_target * RECOVERY_WEEK_FACTOR
         else:
-            if week_index == 0:
-                weekly_target = baseline_weekly_km * (1 + MAX_WEEKLY_BUILD_FRACTION)
-                long_run_target = min(
-                    baseline_longest_run_km * (1 + MAX_WEEKLY_BUILD_FRACTION),
-                    MAX_LONG_RUN_KM,
-                    weekly_target,
-                )
-            elif (week_index + 1) % 4 == 0:
-                weekly_target = previous_weekly_target * RECOVERY_WEEK_FACTOR
-                long_run_target = previous_long_run_target * RECOVERY_WEEK_FACTOR
-            else:
-                weekly_target = previous_weekly_target * (1 + MAX_WEEKLY_BUILD_FRACTION)
-                long_run_target = min(
-                    previous_long_run_target * (1 + MAX_WEEKLY_BUILD_FRACTION),
-                    MAX_LONG_RUN_KM,
-                    weekly_target,
-                )
-            peak_weekly_target = weekly_target
+            build_weekly *= 1 + MAX_WEEKLY_BUILD_FRACTION
+            build_long_run = min(build_long_run + LONG_RUN_BUILD_KM, MAX_LONG_RUN_KM)
+            weekly_target = build_weekly
+            long_run_target = min(
+                build_long_run,
+                max(MAX_LONG_RUN_WEEKLY_FRACTION * weekly_target, baseline_longest_run_km),
+                weekly_target,
+            )
             peak_long_run_target = long_run_target
-        previous_weekly_target = weekly_target
-        previous_long_run_target = long_run_target
         weekly_targets.append(weekly_target)
         long_run_targets.append(long_run_target)
+        cutback_weeks.append(cutback)
 
     workouts: list[PlannedWorkout] = []
     target_pace = _goal_pace(target_time_seconds)
+    paces = training_paces(target_time_seconds / MARATHON_DISTANCE_KM, fitness_10k_pace_seconds)
     for week_index, phase in enumerate(phases):
         week_start = start_date + timedelta(weeks=week_index)
         weekly_target = weekly_targets[week_index]
@@ -370,7 +371,10 @@ def build_training_plan(
                 template = WORKOUT_LIBRARY[template_name]
                 description = template.description
                 distance = easy_km
-            pace = target_pace if template.workout_type == "marathon_pace" else None
+            pace = main_pace(template.workout_type, paces)
+            steps = build_run_steps(
+                template.workout_type, distance, paces, phase, cutback_weeks[week_index]
+            )
             day_workouts.setdefault(day, []).append(PlannedWorkout(
                 scheduled_date=scheduled,
                 phase=phase,
@@ -381,6 +385,7 @@ def build_training_plan(
                 intensity_target=template.intensity,
                 pace_target=pace,
                 description=description,
+                steps=tuple(steps),
             ))
 
         for day in preferences.lower_strength_days:

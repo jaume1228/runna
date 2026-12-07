@@ -87,10 +87,48 @@ class PhaseFiveTests(unittest.TestCase):
             )
             for week_index in range(4)
         ]
-        self.assertAlmostEqual(planned_long_runs[0], 16.8)
-        self.assertAlmostEqual(planned_long_runs[1], 17.64)
-        self.assertAlmostEqual(planned_long_runs[2], 18.522)
+        self.assertAlmostEqual(planned_long_runs[0], 17.5)
+        self.assertAlmostEqual(planned_long_runs[1], 19.0)
+        self.assertAlmostEqual(planned_long_runs[2], 20.5)
         self.assertAlmostEqual(planned_long_runs[3], planned_long_runs[2] * 0.85)
+
+    def test_long_run_keeps_building_through_cutback_weeks(self) -> None:
+        plan = build_training_plan(
+            "London", date(2027, 4, 24), 4 * 3600, date(2026, 12, 7), 30, 13, "manual",
+            sample_preferences(),
+        )
+        long_runs = [w.distance_target_km for w in plan.workouts if w.workout_type == "long_run"]
+        self.assertGreaterEqual(max(long_runs), 30)
+
+    def test_running_workouts_have_steps_matching_distance_and_paces(self) -> None:
+        plan = build_training_plan(
+            "London", date(2027, 4, 24), 4 * 3600, date(2026, 12, 7), 30, 13, "manual",
+            sample_preferences(), fitness_10k_pace_seconds=270,
+        )
+
+        def total(steps) -> float:
+            return sum(
+                step["count"] * total(step["steps"]) if step["kind"] == "repeat" else step["distance_km"]
+                for step in steps
+            )
+
+        runs = [w for w in plan.workouts if w.sport_type == "running" and w.workout_type != "race"]
+        for workout in runs:
+            self.assertAlmostEqual(total(workout.steps), workout.distance_target_km)
+        interval = next(w for w in runs if w.workout_type == "intervals")
+        self.assertEqual([step["kind"] for step in interval.steps], ["warmup", "repeat", "cooldown"])
+        self.assertEqual(interval.pace_target, "4:30/km")
+        self.assertTrue(any(w.workout_type == "long_run" and len(w.steps) == 3 for w in runs))
+
+    def test_plan_steps_are_persisted_and_retrievable(self) -> None:
+        start = date.today() - timedelta(days=date.today().weekday()) + timedelta(days=7)
+        self.store.set_marathon_goal("Spring Marathon", start + timedelta(weeks=16), 4 * 3600)
+        result = self.store.generate_training_plan(
+            start, sample_preferences(), starting_weekly_km=40, current_longest_run_km=16
+        )
+        plan = self.store.get_training_plan(result.plan_id)
+        self.assertTrue(all(w.steps for w in plan.workouts if w.workout_type == "long_run"))
+        self.assertFalse(any(w.steps for w in plan.workouts if w.sport_type != "running"))
 
     def test_schedule_rejects_back_to_back_hard_days_and_missing_rest_day(self) -> None:
         with self.assertRaises(ValueError):
