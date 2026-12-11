@@ -127,18 +127,29 @@ Use `--decision reject` to keep the original workout. Accepted changes and origi
 
 ## Phase 7: local dashboard and imports
 
-Start the dashboard on the local machine:
+The dashboard is a React app (built with Vite) served by a small local Python API. Build it once (requires Node.js):
 
 ```powershell
-python -m streamlit run marathon_coach/dashboard.py --server.address 127.0.0.1
+cd frontend
+npm install
+npm run build
+cd ..
 ```
 
-By default, it uses `runna.sqlite3` in the current directory. To use another database:
+Start the dashboard on the local machine and open http://127.0.0.1:8501:
+
+```powershell
+python -m marathon_coach.web
+```
+
+Use `--port <number>` to change the port. By default, it uses `runna.sqlite3` in the current directory. To use another database:
 
 ```powershell
 $env:RUNNA_DATABASE = "C:\path\to\runna.sqlite3"
-python -m streamlit run marathon_coach/dashboard.py --server.address 127.0.0.1
+python -m marathon_coach.web
 ```
+
+For frontend development, run `python -m marathon_coach.web` and `npm run dev` (in `frontend/`) together; Vite proxies `/api` to the Python server. The server binds to 127.0.0.1 only and rejects non-local `Host` headers.
 
 The dashboard provides weekly overview, saved-plan calendar and approval of pending recommendations, fitness and recovery views, multi-file FIT upload, manual activity and recovery entry, RPE feedback, strength-exercise logging, race-result entry, and heart-rate/goal settings. FIT files are processed locally and deduplicated by content hash.
 
@@ -169,7 +180,6 @@ Sync a chosen date range (after installing the optional SDK):
 
 ```powershell
 python -m marathon_coach garmin-sync --start-date 2026-11-25 --end-date 2026-12-04
-python -m streamlit run marathon_coach/dashboard.py --server.address 127.0.0.1
 ```
 
 The sync searches activities, downloads each new activity's ZIP, extracts the FIT bytes in memory, then uses the existing FIT parser. Garmin activity IDs are linked to local activity rows, so repeat syncs skip previously imported activities, including a FIT file imported manually before the API sync. Sync is user-triggered; no background polling is configured. The official SDK caches its 24-hour bearer token in the current user's configuration directory as a plain-text file; protect that directory. The personal API key itself is read from the environment variable or the SDK's default per-user key file, not from the application database.
